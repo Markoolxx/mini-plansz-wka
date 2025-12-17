@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Mini gra planszowa</title>
+  <style>
+    :root { --tile: 72px; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      display: grid;
+      min-height: 100vh;
+      place-items: center;
+      background: #f6f7fb;
+      padding: 16px;
+    }
+    .app {
+      width: min(980px, 100%);
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+      background: #fff;
+      border: 1px solid #e6e8ef;
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 10px 28px rgba(0,0,0,.06);
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    .controls {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    button {
+      border: 1px solid #d5d9e6;
+      background: #fff;
+      padding: 10px 12px;
+      border-radius: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .pill {
+      border: 1px solid #d5d9e6;
+      background: #f7f8fc;
+      padding: 8px 10px;
+      border-radius: 999px;
+      font-size: 13px;
+      display: inline-flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 12px;
+    }
+    @media (min-width: 860px) {
+      .layout { grid-template-columns: 1.2fr .8fr; align-items: start; }
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(52px, var(--tile)));
+      gap: 8px;
+      justify-content: center;
+      padding: 10px;
+      border-radius: 12px;
+      background: #f7f8fc;
+      border: 1px solid #e6e8ef;
+      overflow: hidden;
+    }
+    .tile {
+      position: relative;
+      height: minmax(52px, var(--tile));
+      aspect-ratio: 1 / 1;
+      border-radius: 12px;
+      background: #fff;
+      border: 1px solid #e6e8ef;
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      color: #2b2f3a;
+      user-select: none;
+    }
+    .tile.special {
+      background: #fff8e6;
+      border-color: #f3d49a;
+    }
+    .tile.finish {
+      background: #e8fff1;
+      border-color: #a4e3bb;
+    }
+    .token {
+      position: absolute;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #3b82f6;
+      box-shadow: 0 0 0 3px rgba(59,130,246,.18);
+      right: 10px;
+      bottom: 10px;
+    }
+    .panel {
+      border: 1px solid #e6e8ef;
+      border-radius: 12px;
+      padding: 12px;
+      background: #fff;
+      display: grid;
+      gap: 10px;
+    }
+    .log {
+      height: 220px;
+      overflow: auto;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #e6e8ef;
+      background: #fafbff;
+      font-size: 13px;
+      line-height: 1.35;
+    }
+    .hint {
+      font-size: 13px;
+      color: #4b5563;
+      margin: 0;
+    }
+    .legend {
+      display: grid;
+      gap: 6px;
+      font-size: 13px;
+      color: #374151;
+    }
+    .legend b { font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>Mini gra planszowa: „Rzut kostką do mety”</h1>
+      <div class="controls">
+        <span class="pill">🎲 Ostatni rzut: <b id="lastRoll">—</b></span>
+        <span class="pill">📍 Pole: <b id="pos">1</b>/25</span>
+        <button id="rollBtn">Rzuć kostką</button>
+        <button id="resetBtn">Reset</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <div>
+        <div id="board" class="board" aria-label="Plansza 5x5"></div>
+        <p class="hint">
+          Zasady: rzuć kostką (1–6) i idź do przodu. Pola specjalne: <b>5</b> cofka −2,
+          <b>12</b> dodatkowy ruch +1, <b>18</b> pauza (następna kolejka pomijana).
+          Meta to <b>25</b>.
+        </p>
+      </div>
+
+      <aside class="panel">
+        <div class="legend">
+          <div>⭐ <b>Pola specjalne</b> (możesz zmienić w kodzie): 5, 12, 18</div>
+          <div>✅ <b>Meta</b>: 25</div>
+          <div>👤 <b>Gracz</b>: niebieski pionek</div>
+        </div>
+        <div class="log" id="log" aria-label="Dziennik zdarzeń"></div>
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    // --- Konfiguracja gry ---
+    const SIZE = 5;
+    const MAX = SIZE * SIZE; // 25
+    const special = new Map([
+      [5, { type: "back", value: 2, text: "Pole 5: cofka o 2 pola." }],
+      [12, { type: "forward", value: 1, text: "Pole 12: bonus +1 pole." }],
+      [18, { type: "skip", value: 1, text: "Pole 18: pauza — pomijasz następną kolejkę." }],
+    ]);
+
+    // --- Stan ---
+    let pos = 1;
+    let lastRoll = null;
+    let skipNext = 0;
+    let locked = false;
+
+    const boardEl = document.getElementById("board");
+    const logEl = document.getElementById("log");
+    const posEl = document.getElementById("pos");
+    const lastRollEl = document.getElementById("lastRoll");
+    const rollBtn = document.getElementById("rollBtn");
+    const resetBtn = document.getElementById("resetBtn");
+
+    // Serpentyna (żeby wyglądało jak plansza): 1..25, co drugi rząd odwrócony
+    function serpentineOrder() {
+      const rows = [];
+      let n = 1;
+      for (let r = 0; r < SIZE; r++) {
+        const row = [];
+        for (let c = 0; c < SIZE; c++) row.push(n++);
+        if (r % 2 === 1) row.reverse();
+        rows.push(row);
+      }
+      return rows.flat();
+    }
+
+    const order = serpentineOrder(); // kolejność pól na ekranie
+
+    function tileClass(num) {
+      const classes = ["tile"];
+      if (special.has(num)) classes.push("special");
+      if (num === MAX) classes.push("finish");
+      return classes.join(" ");
+    }
+
+    function renderBoard() {
+      boardEl.innerHTML = "";
+      for (const num of order) {
+        const t = document.createElement("div");
+        t.className = tileClass(num);
+        t.dataset.num = String(num);
+        t.textContent = num;
+
+        if (num === pos) {
+          const token = document.createElement("div");
+          token.className = "token";
+          t.appendChild(token);
+        }
+        boardEl.appendChild(t);
+      }
+    }
+
+    function log(msg) {
+      const time = new Date().toLocaleTimeString("pl-PL", { hour: "2-digit", minute: "2-digit" });
+      logEl.innerHTML += `<div><b>[${time}]</b> ${msg}</div>`;
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+
+    function updateUI() {
+      posEl.textContent = String(pos);
+      lastRollEl.textContent = lastRoll === null ? "—" : String(lastRoll);
+      renderBoard();
+    }
+
+    function clamp(v, min, max) { return Math.max(min, Math.min(max, v)); }
+
+    async function animateMove(from, to) {
+      // Prosta animacja: przeskakujemy pole po polu z krótką pauzą
+      const step = to > from ? 1 : -1;
+      for (let p = from + step; step > 0 ? p <= to : p >= to; p += step) {
+        pos = p;
+        updateUI();
+        await new Promise(r => setTimeout(r, 120));
+      }
+    }
+
+    async function applySpecialIfAny() {
+      const sp = special.get(pos);
+      if (!sp) return;
+
+      log(`⭐ ${sp.text}`);
+
+      if (sp.type === "back") {
+        const target = clamp(pos - sp.value, 1, MAX);
+        await animateMove(pos, target);
+      } else if (sp.type === "forward") {
+        const target = clamp(pos + sp.value, 1, MAX);
+        await animateMove(pos, target);
+      } else if (sp.type === "skip") {
+        skipNext = Math.max(skipNext, sp.value);
+      }
+    }
+
+    async function roll() {
+      if (locked) return;
+      locked = true;
+      rollBtn.disabled = true;
+
+      if (skipNext > 0) {
+        skipNext--;
+        log("⏸️ Pomijasz kolejkę (pauza z pola 18).");
+        locked = false;
+        rollBtn.disabled = false;
+        return;
+      }
+
+      lastRoll = Math.floor(Math.random() * 6) + 1;
+      log(`🎲 Rzut: <b>${lastRoll}</b>.`);
+
+      const target = clamp(pos + lastRoll, 1, MAX);
+      await animateMove(pos, target);
+      await applySpecialIfAny();
+
+      if (pos >= MAX) {
+        log("🏁 <b>Wygrana!</b> Dotarłeś do mety (25).");
+        rollBtn.disabled = true;
+        locked = false;
+        return;
+      }
+
+      locked = false;
+      rollBtn.disabled = false;
+    }
+
+    function reset() {
+      pos = 1;
+      lastRoll = null;
+      skipNext = 0;
+      locked = false;
+      rollBtn.disabled = false;
+      logEl.innerHTML = "";
+      updateUI();
+      log("🔁 Start gry. Jesteś na polu 1.");
+    }
+
+    rollBtn.addEventListener("click", roll);
+    resetBtn.addEventListener("click", reset);
+
+    // Start
+    renderBoard();
+    log("🔁 Start gry. Jesteś na polu 1.");
+    updateUI();
+  </script>
+</body>
+</html>
